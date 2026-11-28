@@ -392,8 +392,9 @@ function clLengthsFor(seq) {
   const clLen = huffmanLengths(clFreq, 7);
   let nz = 0;
   for (let i = 0; i < 19; i++) if (clLen[i] > 0) nz++;
-  if (nz === 1) { // keep the code-length code complete as well
-    clLen[0] = 1; clLen[18] = 1;
+  if (nz === 1) { // keep the code-length code complete: exactly two 1-bit codes
+    const s = clLen.findIndex((l) => l > 0);
+    clLen[s === 0 ? 1 : 0] = 1;
   }
   return clLen;
 }

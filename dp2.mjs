@@ -47,7 +47,7 @@ function evaluateTokens(tokens) {
   return { bits, litFreq, distFreq };
 }
 
-const CLASS_MAX = LEN_BASE.map((base, i) => (i === 28 ? 258 : base + (1 << LEN_EXTRA[i]) - 1));
+const CLASS_MAX = LEN_BASE.map((base, i) => (i === 27 ? 257 : i === 28 ? 258 : base + (1 << LEN_EXTRA[i]) - 1));
 const CLASS_SYM = CLASS_MAX.map((L) => lenSymOf(L));
 
 /**
@@ -55,7 +55,8 @@ const CLASS_SYM = CLASS_MAX.map((L) => lenSymOf(L));
  * start (matches can point into it). Returns {tokens, litFreq, distFreq}.
  */
 export function parseSegmentTokens(buf, start, end, opts) {
-  const { maxChain = 256, iterations = 6, rowSize = 0 } = opts || {};
+  const { maxChain = 256, rowSize = 0 } = opts || {};
+  const iterations = Math.max(1, (opts && opts.iterations) ?? 6);
   const N = end - start;
   const matcher = new Matcher(buf);
   // Match options per position (4 slots): pareto matches from the hash chain
@@ -68,7 +69,7 @@ export function parseSegmentTokens(buf, start, end, opts) {
   const optLen = new Int32Array(buf.length * SLOTS);
   const optDist = new Int32Array(buf.length * SLOTS);
   const rowDists = [];
-  if (rowSize > 0) { rowDists.push(rowSize); if (rowSize * 2 <= 32768) rowDists.push(rowSize * 2); }
+  if (rowSize > 0 && rowSize <= 32768) { rowDists.push(rowSize); if (rowSize * 2 <= 32768) rowDists.push(rowSize * 2); }
   for (let p = start; p < end; p++) {
     const pool = matcher.longestMulti(p, maxChain, 3);
     for (const rd of rowDists) {

@@ -38,7 +38,7 @@ function evaluateTokens(tokens) {
   return { bits, litFreq, distFreq };
 }
 
-const CLASS_MAX = LEN_BASE.map((base, i) => (i === 28 ? 258 : base + (1 << LEN_EXTRA[i]) - 1));
+const CLASS_MAX = LEN_BASE.map((base, i) => (i === 27 ? 257 : i === 28 ? 258 : base + (1 << LEN_EXTRA[i]) - 1));
 const CLASS_SYM = CLASS_MAX.map((L) => lenSymOf(L));
 const CLASS_COUNT = Uint8Array.from({ length: 259 }, (_, length) => {
   let count = 0;

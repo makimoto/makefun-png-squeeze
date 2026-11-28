@@ -41,7 +41,7 @@ function evaluateTokens(tokens) {
   return { bits, litFreq, distFreq };
 }
 
-const CLASS_MAX = LEN_BASE.map((base, i) => (i === 28 ? 258 : base + (1 << LEN_EXTRA[i]) - 1));
+const CLASS_MAX = LEN_BASE.map((base, i) => (i === 27 ? 257 : i === 28 ? 258 : base + (1 << LEN_EXTRA[i]) - 1));
 const CLASS_SYM = CLASS_MAX.map((L) => lenSymOf(L));
 
 export function parseSegmentTokens(buf, start, end, opts) {
@@ -94,7 +94,7 @@ export function parseSegmentTokens(buf, start, end, opts) {
   const optDS = new Int32Array(K * SLOTS), optLS = new Int32Array(K * SLOTS);
   const dpMatcher = new Matcher(buf);
   const rowDists = [];
-  if (rowSize > 0) { rowDists.push(rowSize); if (rowSize * 2 <= 32768) rowDists.push(rowSize * 2); }
+  if (rowSize > 0 && rowSize <= 32768) { rowDists.push(rowSize); if (rowSize * 2 <= 32768) rowDists.push(rowSize * 2); }
   let carryLen = 0, carryDist = 0, carryFrom = -1;
   for (let k = 0; k < K; k++) {
     const p = cand[k];
