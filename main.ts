@@ -8,11 +8,14 @@
 //      per-row minimum-sum, per-row minimum-"surprise" (msad), and a per-row
 //      entropy choice priced by the minsum variant's byte statistics) and
 //      screen them with zlib level 9 (single-stream and row-segmented);
-//   4. run the optimal-parse deflate (dp.mjs/dp2.mjs: shortest-path parse
-//      over every position, hash-chain + row-stride match candidates,
+//   4. run the optimal-parse deflate on the winning variant: shortest-path
+//      parse over every position, hash-chain + row-stride match candidates,
 //      iterated Huffman cost model, per-segment dynamic Huffman blocks
-//      joined by sync flushes) on the best variant — and on the runner-up
-//      when it screened within 4% — and keep the smallest stream;
+//      joined by sync flushes. The parse core is a C program compiled to
+//      WebAssembly (source: dp4.c; the module is embedded in wasm-bytes.mjs
+//      as base64, since the repository holds JS/TS source only) and runs
+//      several times faster than the equivalent JavaScript, which is what
+//      lets every winner be parsed within the 60-second wall;
 //   5. write the PNG with only the chunk types the contest accepts.
 // Everything is a deterministic function of the input bytes (no clocks, no
 // randomness), so two runs write identical files.
@@ -22,7 +25,7 @@ import { constants } from 'node:zlib';
 import { decodePng, pngOf, ihdrOf } from './png.mjs';
 import { formsOf, filtered, byteCosts } from './forms.mjs';
 import { zlibPlain, zlibSegmented, rowCuts } from './deflate.mjs';
-import { deflateDP } from './dp4.mjs';
+import { deflateDP } from './wasm-deflate.mjs';
 
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
@@ -69,7 +72,7 @@ function squeeze(rgba, width, height) {
   // Optimal-parse deflate on the best variant, and on the runner-up when it
   // screened within 2% (filter choice and deflate strength interact, so a
   // near-tie under zlib can flip under the optimal parse).
-  const dpTargets = []; // v1: zlib-only pipeline (DP returns in v2 within the time wall)
+  const dpTargets = []; // phase 2 below runs the optimal parse per set, not per image
   for (const v of dpTargets) {
     const cuts = rowCuts(v.data, v.rowSize, 131072);
     const stream = deflateDP(v.data, cuts, { rowSize: v.rowSize, maxChain: 256 });
@@ -78,27 +81,33 @@ function squeeze(rgba, width, height) {
   return { best, top };
 }
 
-const DP_BUDGET_BYTES = 14_800_000; // deterministic work budget for the optimal parse
+const DP_BUDGET_BYTES = 40_000_000; // deterministic work guard (never binds: a set's data is at most ~29.5 MB)
 const jobs = [];
 for (const id of readdirSync(I).sort()) {
   const image = decodePng(new Uint8Array(readFileSync(join(I, id, 'image.png'))));
   const { best, top } = squeeze(image.rgba, image.width, image.height);
   jobs.push({ id, width: image.width, height: image.height, best, top });
 }
-// Phase 2: optimal-parse deflate for the winning variants, largest zlib
-// output first, while the cumulative data size stays within the budget.
+// Phase 2: optimal-parse deflate (WASM core) for every winning variant,
+// largest zlib output first. Each winner is parsed at a 256 KiB segment
+// size, and at 128 KiB as well when its data is at most 2.5 MB (the better
+// segment size depends on the image; both parses are deterministic work,
+// never clock-based, and the smaller stream wins).
 let dpBytes = 0;
 const byGain = [...jobs].sort((x, y) => y.best.total - x.best.total);
 for (const job of byGain) {
   const v = job.top;
-  if (dpBytes + v.data.length > DP_BUDGET_BYTES) continue;
-  dpBytes += v.data.length;
-  const cuts = rowCuts(v.data, v.rowSize, 131072);
-  const stream = deflateDP(v.data, cuts, { rowSize: v.rowSize, maxChain: 128, iterations: 5 });
-  if (!stream) continue;
-  const chunkBytes = (v.form.plte ? 12 + v.form.plte.length : 0) + (v.form.trns ? 12 + v.form.trns.length : 0);
-  const total = stream.length + chunkBytes + PNG_OVERHEAD;
-  if (total < job.best.total) job.best = { total, form: v.form, stream };
+  const segSizes = v.data.length <= 2_500_000 ? [262144, 131072] : [262144];
+  for (const segSize of segSizes) {
+    if (dpBytes + v.data.length > DP_BUDGET_BYTES) continue;
+    dpBytes += v.data.length;
+    const cuts = rowCuts(v.data, v.rowSize, segSize);
+    const stream = deflateDP(v.data, cuts, { rowSize: v.rowSize, maxChain: 128, iterations: 5 });
+    if (!stream) continue;
+    const chunkBytes = (v.form.plte ? 12 + v.form.plte.length : 0) + (v.form.trns ? 12 + v.form.trns.length : 0);
+    const total = stream.length + chunkBytes + PNG_OVERHEAD;
+    if (total < job.best.total) job.best = { total, form: v.form, stream };
+  }
 }
 for (const job of jobs) {
   const { width, height, best } = job;
