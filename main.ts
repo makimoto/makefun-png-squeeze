@@ -22,7 +22,7 @@ import { constants } from 'node:zlib';
 import { decodePng, pngOf, ihdrOf } from './png.mjs';
 import { formsOf, filtered, byteCosts } from './forms.mjs';
 import { zlibPlain, zlibSegmented, rowCuts } from './deflate.mjs';
-import { deflateDP } from './dp3.mjs';
+import { deflateDP } from './dp4.mjs';
 
 const I = process.env.MAKEFUN_INPUT_DIR ?? '/input';
 const O = process.env.MAKEFUN_OUTPUT_DIR ?? '/output';
@@ -75,17 +75,38 @@ function squeeze(rgba, width, height) {
     const stream = deflateDP(v.data, cuts, { rowSize: v.rowSize, maxChain: 256 });
     if (stream) consider(v, stream);
   }
+  return { best, top };
+}
+
+const DP_BUDGET_BYTES = 14_800_000; // deterministic work budget for the optimal parse
+const jobs = [];
+for (const id of readdirSync(I).sort()) {
+  const image = decodePng(new Uint8Array(readFileSync(join(I, id, 'image.png'))));
+  const { best, top } = squeeze(image.rgba, image.width, image.height);
+  jobs.push({ id, width: image.width, height: image.height, best, top });
+}
+// Phase 2: optimal-parse deflate for the winning variants, largest zlib
+// output first, while the cumulative data size stays within the budget.
+let dpBytes = 0;
+const byGain = [...jobs].sort((x, y) => y.best.total - x.best.total);
+for (const job of byGain) {
+  const v = job.top;
+  if (dpBytes + v.data.length > DP_BUDGET_BYTES) continue;
+  dpBytes += v.data.length;
+  const cuts = rowCuts(v.data, v.rowSize, 131072);
+  const stream = deflateDP(v.data, cuts, { rowSize: v.rowSize, maxChain: 128, iterations: 5 });
+  if (!stream) continue;
+  const chunkBytes = (v.form.plte ? 12 + v.form.plte.length : 0) + (v.form.trns ? 12 + v.form.trns.length : 0);
+  const total = stream.length + chunkBytes + PNG_OVERHEAD;
+  if (total < job.best.total) job.best = { total, form: v.form, stream };
+}
+for (const job of jobs) {
+  const { width, height, best } = job;
   const chunks = [['IHDR', ihdrOf(width, height, best.form.colourType)]];
   if (best.form.plte) chunks.push(['PLTE', best.form.plte]);
   if (best.form.trns) chunks.push(['tRNS', best.form.trns]);
   chunks.push(['IDAT', best.stream]);
   chunks.push(['IEND', new Uint8Array(0)]);
-  return pngOf(chunks);
-}
-
-for (const id of readdirSync(I).sort()) {
-  const image = decodePng(new Uint8Array(readFileSync(join(I, id, 'image.png'))));
-  const out = squeeze(image.rgba, image.width, image.height);
-  mkdirSync(join(O, id), { recursive: true });
-  writeFileSync(join(O, id, 'image.png'), out);
+  mkdirSync(join(O, job.id), { recursive: true });
+  writeFileSync(join(O, job.id, 'image.png'), pngOf(chunks));
 }
