@@ -310,7 +310,13 @@ static i32 *g_end;       // 32769
 
 static i32 hash3f(i32 i) {
   u32 v = ((u32)g_buf[i] << 16) ^ ((u32)g_buf[i + 1] << 8) ^ (u32)g_buf[i + 2];
-  return (i32)(((v * 2654435761u) >> 17) & 32767u);
+  // The JS original multiplies in IEEE-754 binary64: v * 2654435761 can
+  // exceed 2^53, so the product is rounded before >>> takes its low 32
+  // bits. Exact uint32 multiplication disagrees on 228 of the 2^24 triples
+  // (Astra round 3) — replicate the double rounding exactly.
+  double prod = (double)v * 2654435761.0;
+  u32 low = (u32)(unsigned long long)prod;
+  return (i32)((low >> 17) & 32767u);
 }
 static void ensureInserted(i32 upto) {
   i32 i = g_inserted;

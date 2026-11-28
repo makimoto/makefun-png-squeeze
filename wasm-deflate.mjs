@@ -29,6 +29,7 @@ export function deflateDP(data, cuts, opts) {
     const segStart = bounds[s], segEnd = bounds[s + 1];
     const histStart = Math.max(0, segStart - 32768);
     const win = data.subarray(histStart, segEnd);
+    if (win.length > 524288) return null; // in_buf capacity in dp4.c (contest windows are at most 295,373)
     new Uint8Array(memory.buffer, IN_OFF, win.length).set(win);
     const len = ex.seg(segStart - histStart, segEnd - histStart, s + 2 === bounds.length ? 1 : 0, maxChain, iterations, rowSize, win.length);
     if (len < 0) return null;
